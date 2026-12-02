@@ -463,11 +463,13 @@ export const fromDatabase = async (
 		TABLE_NAME: string;
 		CONSTRAINT_NAME: string;
 		CHECK_CLAUSE: string;
+		SERVER_VERSION: string;
 	}>(`
 		SELECT
 			tc.TABLE_NAME, 
 			tc.CONSTRAINT_NAME, 
-			cc.CHECK_CLAUSE
+			cc.CHECK_CLAUSE,
+			@@version AS SERVER_VERSION
 		FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
 		JOIN INFORMATION_SCHEMA.CHECK_CONSTRAINTS cc
 			ON tc.CONSTRAINT_SCHEMA = cc.CONSTRAINT_SCHEMA
@@ -485,7 +487,11 @@ export const fromDatabase = async (
 	for (const check of checks.filter((it) => tableNames.has(it.TABLE_NAME))) {
 		const table = check.TABLE_NAME;
 		const name = check.CONSTRAINT_NAME;
-		const value = check.CHECK_CLAUSE;
+		// MySQL escapes CHECK_CLAUSE for metadata; MariaDB returns SQL already.
+		// Store SQL so a pulled snapshot matches its generated TS schema.
+		const value = check.SERVER_VERSION.includes('MariaDB')
+			? check.CHECK_CLAUSE
+			: check.CHECK_CLAUSE.replace(/\\(['"\\])/g, '$1');
 
 		res.checks.push({
 			entityType: 'checks',

@@ -1343,10 +1343,12 @@ test('introspect check with a backslash, a backtick and "${"', async () => {
 		pushSqlStatements,
 		generateStatements,
 		generateSqlStatements,
+		ddlAfterPull,
 		ddlFromPulledTsSchema,
 	} = await diffIntrospect(db, {}, 'check-with-template-unsafe-text');
 
 	const checkFromPulledTsSchema = ddlFromPulledTsSchema.checks.one({ name: 'name_check' })?.value;
+	expect(ddlAfterPull.checks.one({ name: 'name_check' })?.value).toBe(checkFromPulledTsSchema);
 	await db.query(
 		`create table \`users_copy\` (\`id\` int, \`name\` varchar(100), constraint \`name_check_copy\` check (${checkFromPulledTsSchema}));`,
 	);

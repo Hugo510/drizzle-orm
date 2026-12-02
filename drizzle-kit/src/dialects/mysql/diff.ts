@@ -357,6 +357,16 @@ export const ddlDiff = async (
 		}
 	}
 
+	if (mode !== 'push') {
+		for (const check of alters.filter((it) => it.entityType === 'checks')) {
+			if (!check.value) continue;
+			dropCheckStatements.push(
+				prepareStatement('drop_constraint', { constraint: check.name, table: check.table, dropAutoIndex: false }),
+			);
+			createCheckStatements.push(prepareStatement('create_check', { check: check.$right }));
+		}
+	}
+
 	const statements = [
 		...new Set([
 			...createTableStatements,

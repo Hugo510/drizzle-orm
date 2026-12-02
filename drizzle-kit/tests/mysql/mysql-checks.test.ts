@@ -279,6 +279,92 @@ test('create checks with same names', async (t) => {
 	await expect(push({ db, to })).rejects.toThrowError();
 });
 
+test('generate replaces a changed check expression without renaming the constraint #6766', async () => {
+	const from = {
+		invoices: mysqlTable('invoices', {
+			id: int().primaryKey(),
+			amount: int().notNull(),
+		}, (table) => [check('invoices_amount_check', sql`${table.amount} >= 0`)]),
+	};
+	const to = {
+		invoices: mysqlTable('invoices', {
+			id: int().primaryKey(),
+			amount: int().notNull(),
+		}, (table) => [check('invoices_amount_check', sql`${table.amount} > 0`)]),
+	};
+	const { sqlStatements } = await diff(from, to, []);
+	expect(sqlStatements).toStrictEqual([
+		'ALTER TABLE `invoices` DROP CONSTRAINT `invoices_amount_check`;',
+		'ALTER TABLE `invoices` ADD CONSTRAINT `invoices_amount_check` CHECK (`invoices`.`amount` > 0);',
+	]);
+
+	await push({ db, to: from });
+	for (const statement of sqlStatements) await db.query(statement, []);
+	await expect(db.query('INSERT INTO invoices (id, amount) VALUES (1, 0)', [])).rejects.toThrow(
+		"Check constraint 'invoices_amount_check' is violated.",
+	);
+	await db.query('INSERT INTO invoices (id, amount) VALUES (1, 1)', []);
+	expect((await diff(to, to, [])).sqlStatements).toStrictEqual([]);
+});
+
+test('generate replaces a changed check around a newly referenced column #6766', async () => {
+	const from = {
+		invoices: mysqlTable('invoices', {
+			id: int().primaryKey(),
+			amount: int().notNull(),
+		}, (table) => [check('invoices_amount_check', sql`${table.amount} >= 0`)]),
+	};
+	const to = {
+		invoices: mysqlTable('invoices', {
+			id: int().primaryKey(),
+			amount: int().notNull(),
+			kind: varchar({ length: 16 }).notNull(),
+		}, (table) => [check('invoices_amount_check', sql`${table.kind} = 'adjustment' OR ${table.amount} > 0`)]),
+	};
+	const { sqlStatements } = await diff(from, to, []);
+	expect(sqlStatements).toStrictEqual([
+		'ALTER TABLE `invoices` DROP CONSTRAINT `invoices_amount_check`;',
+		'ALTER TABLE `invoices` ADD `kind` varchar(16) NOT NULL;',
+		"ALTER TABLE `invoices` ADD CONSTRAINT `invoices_amount_check` CHECK (`invoices`.`kind` = 'adjustment' OR `invoices`.`amount` > 0);",
+	]);
+
+	await push({ db, to: from });
+	for (const statement of sqlStatements) await db.query(statement, []);
+	await expect(db.query("INSERT INTO invoices VALUES (1, 0, 'normal')", [])).rejects.toThrow(
+		"Check constraint 'invoices_amount_check' is violated.",
+	);
+	await db.query("INSERT INTO invoices VALUES (1, 0, 'adjustment')", []);
+});
+
+test('generate preserves a changed backslash literal in a check expression #6766', async () => {
+	const from = {
+		users: mysqlTable('users', {
+			id: int().primaryKey(),
+			name: varchar({ length: 100 }),
+		}, () => [check('name_check', sql.raw("`users`.`name` <> 'a\\\\b'"))]),
+	};
+	const to = {
+		users: mysqlTable('users', {
+			id: int().primaryKey(),
+			name: varchar({ length: 100 }),
+		}, () => [check('name_check', sql.raw("`users`.`name` <> 'a\\\\c'"))]),
+	};
+	const { sqlStatements } = await diff(from, to, []);
+	expect(sqlStatements).toStrictEqual([
+		'ALTER TABLE `users` DROP CONSTRAINT `name_check`;',
+		"ALTER TABLE `users` ADD CONSTRAINT `name_check` CHECK (`users`.`name` <> 'a\\\\c');",
+	]);
+	await push({ db, to: from });
+	await expect(_.client.query('INSERT INTO users (id, name) VALUES (?, ?)', [1, 'a\\b'])).rejects.toThrow(
+		"Check constraint 'name_check' is violated.",
+	);
+	for (const statement of sqlStatements) await db.query(statement, []);
+	await _.client.query('INSERT INTO users (id, name) VALUES (?, ?)', [1, 'a\\b']);
+	await expect(_.client.query('INSERT INTO users (id, name) VALUES (?, ?)', [2, 'a\\c'])).rejects.toThrow(
+		"Check constraint 'name_check' is violated.",
+	);
+});
+
 // TODO not possible to parse check definition
 test.todo('create checks on serail or autoincrement', async (t) => {
 	const schema1 = {
@@ -304,7 +390,7 @@ test.todo('create checks on serail or autoincrement', async (t) => {
 	await expect(push({ db, to: schema2 })).rejects.toThrowError();
 });
 
-test('db has checks. Push with same names', async () => {
+test('generate updates check expressions while push ignores changes with the same names', async () => {
 	const schema1 = {
 		test: mysqlTable('test', {
 			id: int('id').primaryKey(),
@@ -318,7 +404,7 @@ test('db has checks. Push with same names', async () => {
 			id: int('id').primaryKey(),
 			values: int('values').default(1),
 		}, (table) => [
-			check('some_check', sql`some new value`),
+			check('some_check', sql`${table.values} < 50`),
 		]),
 	};
 
@@ -327,7 +413,10 @@ test('db has checks. Push with same names', async () => {
 	await push({ db, to: schema1 });
 	const { sqlStatements: pst } = await push({ db, to: schema2 });
 
-	const st0: string[] = [];
+	const st0: string[] = [
+		'ALTER TABLE `test` DROP CONSTRAINT `some_check`;',
+		'ALTER TABLE `test` ADD CONSTRAINT `some_check` CHECK (`test`.`values` < 50);',
+	];
 	expect(st).toStrictEqual(st0);
-	expect(pst).toStrictEqual(st0);
+	expect(pst).toStrictEqual([]);
 });
