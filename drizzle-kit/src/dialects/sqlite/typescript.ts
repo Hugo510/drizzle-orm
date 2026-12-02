@@ -236,9 +236,9 @@ const column = (
 
 		const defaultStatement = def ? `.default(${def})` : '';
 		const opts = options ? `${JSON.stringify(options)}` : '';
-		return `${withCasing(name, casing)}: ${drizzleType}${customType ? `({ dataType: () => '${customType}' })` : ''}(${
-			dbColumnName({ name, casing, withMode: Boolean(opts) })
-		}${opts})${defaultStatement}`;
+		return `${withCasing(name, casing)}: ${drizzleType}${
+			customType !== undefined ? `({ dataType: () => '${customType}' })` : ''
+		}(${dbColumnName({ name, casing, withMode: Boolean(opts) })}${opts})${defaultStatement}`;
 	}
 
 	// TODO: ??
